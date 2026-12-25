@@ -1,0 +1,21 @@
+name = "F1-like (2019 era, generic)"
+notes = "GUESSED public-domain-ish ballpark values, not a real team's data. Tune before quoting."
+mass_kg = 743.0          # 2019 minimum incl. driver, no fuel; add ~50 kg mid-race fuel if you like
+crr = 0.012
+drive_fraction = 0.55    # rear-axle static share; point mass so this only matters at low speed
+brake_fraction = 1.0
+
+[tire]
+mu_x = 1.75
+mu_y = 1.75
+
+[aero]
+CdA_m2 = 1.20
+ClA_m2 = 4.00
+rho_kgm3 = 1.2
+
+[powertrain]
+P_max_W = 735000.0       # ~1000 hp ICE+ERS
+# no low-speed force cap: the rear tyres limit traction (a 9 kN cap here capped force up to ~280 km/h)
+eta = 0.95
+v_max_mps = 97.0         # ~350 km/h gearing cap
