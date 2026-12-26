@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laptify · Mateo Ramírez</title>
+<meta name="description" content="A lap time simulator for race cars. Change the car and see what it does to the lap. Runs in your browser.">
+<link rel="icon" href="../../assets/avatar.jpg">
+<!-- follow the Day/Night choice made on the main page -->
+<script>try{var m=location.hash.slice(1);if(!/^(day|night)$/.test(m))m=localStorage.getItem('mateo-mode');document.documentElement.dataset.mode=m==='night'?m:'day'}catch(e){document.documentElement.dataset.mode='day'}</script>
+<link rel="stylesheet" href="../common/app.css">
+<script src="../common/plotly.min.js"></script>
+<style>
+  .kpis,.main>*,.layout>*,.plots>*{min-width:0}
+  [hidden]{display:none!important}
+  .ghost{border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:inherit;font-size:14px;font-weight:700;background:#fff;color:var(--ink);cursor:pointer}
+  .hoverlayer .spikeline:first-of-type{display:none}  /* Plotly draws a thick outline behind the hover line */
+  #sliders{margin-top:14px}
+  .ctl.off{opacity:.5}
+  .controls .ghost{width:100%;margin-top:10px}
+  .map{position:relative;height:420px}
+  .map canvas{position:absolute;inset:0;width:100%;height:100%}
+  .bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:8px}
+  .bar select{width:auto;font-size:14px;padding:7px 10px}
+  .clock{font-weight:700;font-variant-numeric:tabular-nums}
+  .legend i{background:var(--ramp)}
+  .key{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px}
+  .plot.short{height:200px}
+  .plot.gg{height:420px}
+  @media (max-width:900px){.map{height:300px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><b>🏁 Laptify</b><a class="back" href="../../index.html#apps">← Back to my page</a></div></header>
+<div class="kerb"></div>
+<div class="wrap">
+  <h1>How fast can this car go around?</h1>
+  <p class="lead">A lap time simulator. Pick a circuit and a car, then change the grip, the wings or the engine and see what it does to the lap.</p>
+  <div class="layout">
+    <form class="card controls" id="controls">
+      <h2>Lap</h2>
+      <div class="ctl"><label for="track">Circuit</label>
+        <select id="track"><option value="Spa">Spa-Francorchamps</option><option value="Monza">Monza</option><option value="Catalunya">Barcelona-Catalunya</option></select></div>
+      <div class="ctl"><label for="line">Path</label>
+        <select id="line"><option value="raceline">Racing line</option><option value="centreline">Middle of the track</option></select></div>
+      <div class="ctl"><label for="car">Car</label>
+        <select id="car"><option value="f1_2019_like">Formula 1 style</option><option value="fs_car">Formula Student electric</option></select>
+        <small>Ballpark values, not a real team's data.</small></div>
+      <h2>Change the car</h2>
+      <button class="run" id="live" type="button">Unlock the sliders</button>
+      <div class="status" id="status" role="status">This downloads Python (about 10 MB) and runs the solver on your computer.</div>
+      <div id="sliders">
+        <div class="ctl"><label for="mass"><span>Mass</span><output for="mass"></output></label><input type="range" id="mass" data-unit="kg"></div>
+        <div class="ctl"><label for="mu"><span>Tire grip</span><output for="mu"></output></label><input type="range" id="mu" data-digits="2"><small>Friction coefficient. A road car has about 1.</small></div>
+        <div class="ctl"><label for="ClA"><span>Downforce</span><output for="ClA"></output></label><input type="range" id="ClA" data-digits="1" data-unit="m²"><small>Coefficient times area. 0 means no wings.</small></div>
+        <div class="ctl"><label for="CdA"><span>Drag</span><output for="CdA"></output></label><input type="range" id="CdA" data-digits="2" data-unit="m²"><small>In real life, more downforce also brings more drag.</small></div>
+        <div class="ctl"><label for="P_kW"><span>Power</span><output for="P_kW"></output></label><input type="range" id="P_kW" data-unit="kW"></div>
+        <button class="ghost" id="reset" type="button">Back to the standard car</button>
+      </div>
+    </form>
+    <div class="main" id="main">
+      <div class="kpis">
+        <div class="kpi"><b id="k-lap">–</b><span id="l-lap">lap time</span></div>
+        <div class="kpi"><b id="k-v">–</b><span>top speed</span></div>
+        <div class="kpi"><b id="k-ay">–</b><span>hardest cornering</span></div>
+        <div class="kpi"><b id="k-ax">–</b><span>hardest braking</span></div>
+      </div>
+      <div class="card"><h2>Track map</h2>
+        <div class="bar"><button class="ghost" id="play" type="button">▶ Play the lap</button>
+          <select id="rate" aria-label="Playback speed"><option value="1">Real time</option><option value="5" selected>5× faster</option><option value="15">15× faster</option></select>
+          <span class="clock" id="clock"></span></div>
+        <div class="map" id="map" role="img" aria-label="Map of the circuit, colored by speed"><canvas id="path"></canvas><canvas id="cars"></canvas></div>
+        <div class="legend"><span id="v-lo"></span><i></i><span id="v-hi"></span></div>
+        <p class="note" id="who" hidden><span class="key" id="key-new"></span>your car &nbsp; <span class="key" id="key-std"></span>standard car</p></div>
+      <div class="card"><h2>Speed</h2><div class="plot" id="speed"></div>
+        <p class="note">Point at the curve to find that spot on the map.</p></div>
+      <div class="plots">
+        <div class="card"><h2>Longitudinal acceleration</h2><div class="plot short" id="ax"></div><p class="note">Braking is negative.</p>
+          <h2>Lateral acceleration</h2><div class="plot short" id="ay"></div><p class="note">Left turns are positive.</p></div>
+        <div class="card"><h2>g-g diagram</h2><div class="plot gg" id="gg"></div>
+          <p class="note">Each dot is one point of the lap. The outer edge is what the tires, the wings and the engine allow.</p></div>
+      </div>
+      <p class="note">How it works: the car is a single point with a friction limit. First, the solver finds the highest speed each corner allows. Then it goes around forwards, limited by the engine and the grip, and backwards, limited by the brakes. The path is fixed, so the car doesn't look for a better line when you change it.</p>
+      <p class="note">Good to know: the car values are guesses, and the tires never lose grip under heavy load. The Formula 1 style car therefore brakes harder than a real one. Use it to compare setups, not to predict a real lap.</p>
+    </div>
+  </div>
+</div>
+<footer>Circuits: <a href="https://github.com/TUMFTM/racetrack-database">TUMFTM racetrack-database</a> (<a href="TRACK_DATA_LICENSE.txt">LGPL-3.0</a>), converted to JSON. The sliders run on <a href="https://pyodide.org">Pyodide</a>.</footer>
+
+<script type="module">
+import { startPython } from "../common/python.js";
+const $ = (id) => document.getElementById(id);
+const status = (t, err) => { $("status").textContent = t; $("status").className = "status" + (err ? " err" : ""); };
+
+// Slider limits for each car: [min, max, step]. The starting values come from the toml files.
+const LIMITS = {
+  f1_2019_like: { mass: [500, 1000, 1], mu: [1, 2.2, 0.01], ClA: [0, 6, 0.1], CdA: [0.5, 2, 0.01], P_kW: [200, 1000, 5] },
+  fs_car: { mass: [150, 500, 1], mu: [0.8, 2.2, 0.01], ClA: [0, 6, 0.1], CdA: [0.5, 2, 0.01], P_kW: [20, 160, 1] },
+};
+const KEYS = ["mass", "mu", "ClA", "CdA", "P_kW"];
+
+const NIGHT = document.documentElement.dataset.mode === "night";
+const C = NIGHT ? { text: "#a7acc9", grid: "rgba(255,255,255,.12)", zero: "rgba(255,255,255,.3)", bg: "#0b0d1a", ink: "#fff", main: "#5b9dff", std: "#a7acc9", car: "#ff3355" }
+                : { text: "#5d6177", grid: "#ece3d2", zero: "#c9bfa9", bg: "#fff", ink: "#1d2033", main: "#257de0", std: "#8a8fa6", car: "#e5383b" };
+// slow -> fast, the same colors as in result.py (at night, fast is the bright end)
+const RAMP = NIGHT ? ["#1f4f9c", "#2f7be0", "#7fb6fb", "#e2efff"] : ["#84b9f3", "#338ced", "#1b64be", "#0e3d7e"];
+document.documentElement.style.setProperty("--ramp", `linear-gradient(90deg,${RAMP})`);
+$("key-new").style.background = C.car; $("key-std").style.background = C.std;
+
+const font = { family: "ui-rounded, Nunito, Segoe UI, system-ui, sans-serif", size: 12, color: C.text };
+const base = { font, paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", showlegend: false, margin: { l: 52, r: 14, t: 8, b: 40 } };
+const cfg = { displayModeBar: false, responsive: true };
+const axis = (title, extra = {}) => ({ title: { text: title }, gridcolor: C.grid, zerolinecolor: C.zero, fixedrange: true, ...extra });
+const lapText = (t) => { const ms = Math.round(t * 1000); return `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`; };
+
+let lap = null, std = null, changed = false;    // shown lap, lap of the standard car, sliders moved?
+
+// ----- map -----
+function mix(t) {
+  const x = Math.min(1, Math.max(0, t)) * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(x));
+  const rgb = (c) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)), a = rgb(RAMP[i]), b = rgb(RAMP[i + 1]);
+  return `rgb(${a.map((c, k) => Math.round(c + (x - i) * (b[k] - c)))})`;
+}
+function context(canvas) {
+  const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  return [ctx, w, h];
+}
+let toScreen = null;
+function drawMap() {
+  const [ctx, w, h] = context($("path")), { x, y, v } = lap, n = x.length, pad = 26;
+  const x0 = Math.min(...x), x1 = Math.max(...x), y0 = Math.min(...y), y1 = Math.max(...y);
+  const k = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
+  toScreen = (px, py) => [w / 2 + k * (px - (x0 + x1) / 2), h / 2 - k * (py - (y0 + y1) / 2)];
+  const lo = Math.min(...v), hi = Math.max(...v);
+  ctx.lineWidth = 6; ctx.lineCap = "round";
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    ctx.strokeStyle = mix(((v[i] + v[j]) / 2 - lo) / (hi - lo));
+    ctx.beginPath(); ctx.moveTo(...toScreen(x[i], y[i])); ctx.lineTo(...toScreen(x[j], y[j])); ctx.stroke();
+  }
+  // start line, and an arrow beside it in the driving direction
+  const [sx, sy] = toScreen(x[0], y[0]), [ex, ey] = toScreen(x[5], y[5]), d = Math.hypot(ex - sx, ey - sy);
+  const tx = (ex - sx) / d, ty = (ey - sy) / d;
+  let nx = -ty, ny = tx;
+  const room = (sign) => Math.min(...x.map((_, i) => {      // distance from the arrow to the track
+    const [px, py] = toScreen(x[i], y[i]);
+    return Math.hypot(px - sx - 13 * tx - sign * 16 * nx, py - sy - 13 * ty - sign * 16 * ny);
+  }));
+  if (room(-1) > room(1) + 0.5 || (Math.abs(room(1) - room(-1)) <= 0.5 && nx * (w / 2 - sx) + ny * (h / 2 - sy) > 0)) { nx = -nx; ny = -ny; }
+  ctx.strokeStyle = ctx.fillStyle = C.ink; ctx.lineWidth = 2.5; ctx.lineCap = "butt";
+  ctx.beginPath(); ctx.moveTo(sx - 8 * nx, sy - 8 * ny); ctx.lineTo(sx + 8 * nx, sy + 8 * ny); ctx.stroke();
+  const ax = sx + 16 * nx, ay = sy + 16 * ny, bx = ax + 26 * tx, by = ay + 26 * ty;
+  ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx + 6 * tx, by + 6 * ty); ctx.lineTo(bx + 4 * nx, by + 4 * ny); ctx.lineTo(bx - 4 * nx, by - 4 * ny); ctx.fill();
+  $("v-lo").textContent = `${lo.toFixed(0)} km/h`; $("v-hi").textContent = `${hi.toFixed(0)} km/h`;
+}
+function position(l, t) {
+  t = Math.min(t, l.lap_time);
+  let a = 0, b = l.t.length;
+  while (b - a > 1) { const m = (a + b) >> 1; if (l.t[m] <= t) a = m; else b = m; }
+  const j = (a + 1) % l.t.length, t1 = j ? l.t[j] : l.lap_time, f = (t - l.t[a]) / (t1 - l.t[a]);
+  return [l.x[a] + f * (l.x[j] - l.x[a]), l.y[a] + f * (l.y[j] - l.y[a]), l.v[a] + f * (l.v[j] - l.v[a])];
+}
+function drawCars(t) {
+  const [ctx] = context($("cars"));
+  $("clock").textContent = "";
+  if (t === null) return;
+  const dot = (l, color, r) => {
+    const [x, y, v] = position(l, t);
+    ctx.beginPath(); ctx.arc(...toScreen(x, y), r, 0, 7); ctx.fillStyle = color; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = C.bg; ctx.stroke();
+    return v;
+  };
+  if (changed) dot(std, C.std, 7);
+  const v = dot(lap, C.car, 9);
+  $("clock").textContent = `${lapText(Math.min(t, lap.lap_time))} · ${v.toFixed(0)} km/h`;
+}
+let frame = 0, now = 0;
+function stop() { cancelAnimationFrame(frame); frame = 0; $("play").textContent = "▶ Play the lap"; }
+$("play").addEventListener("click", () => {
+  if (frame) return stop();
+  const end = () => Math.max(lap.lap_time, changed ? std.lap_time : 0);
+  if (now >= end()) now = 0;
+  $("play").textContent = "❚❚ Pause";
+  let last = performance.now();
+  const step = (time) => {
+    now = Math.min(end(), now + Math.max(0, time - last) / 1000 * $("rate").value); last = time;
+    drawCars(now);
+    if (now < end()) frame = requestAnimationFrame(step); else stop();
+  };
+  frame = requestAnimationFrame(step);
+});
+addEventListener("resize", () => { if (lap) { drawMap(); drawCars(now || null); } });
+
+// ----- plots -----
+function draw() {
+  const { s, v, ax, ay } = lap, km = s.map((d) => d / 1000), last = lap.length / 1000;
+  const top = Math.max(...v), bottom = Math.min(...v), diff = lap.lap_time - std.lap_time;
+  $("k-lap").textContent = lapText(lap.lap_time);
+  $("l-lap").textContent = !changed ? "lap time" : Math.abs(diff) < 0.0005 ? "same as the standard car"
+    : `${Math.abs(diff).toFixed(3)} s ${diff < 0 ? "faster" : "slower"} than the standard car`;
+  $("k-v").textContent = `${top.toFixed(0)} km/h`;
+  $("k-ay").textContent = `${Math.max(...ay.map(Math.abs)).toFixed(1)} g`;
+  $("k-ax").textContent = `${(-Math.min(...ax)).toFixed(1)} g`;
+  $("who").hidden = !changed;
+  drawMap(); drawCars(now || null);
+
+  const xaxis = axis("distance [km]", { range: [0, last], hoverformat: ".2f" });
+  const trace = (key, unit, digits) => {
+    const line = (l, name, color, width, dash) => ({ x: l === lap ? km : l.s.map((d) => d / 1000), y: l[key], name, mode: "lines", line: { color, width, dash }, hovertemplate: `%{y:.${digits}f} ${unit}` + (changed ? "" : "<extra></extra>") });
+    return [...(changed ? [line(std, "standard car", C.std, 1.5, "dot")] : []), line(lap, "your car", C.main, 2)];
+  };
+  const highest = Math.max(top, changed ? Math.max(...std.v) : 0);
+  const mark = (value, yshift) => ({ x: km[v.indexOf(value)], y: value, text: `${value.toFixed(0)} km/h`, showarrow: false, yshift, font: { ...font, color: C.ink } });
+  Plotly.react("speed", trace("v", "km/h", 0), { ...base, hovermode: "x unified", hoverlabel: { bgcolor: C.bg, font: { ...font, color: C.ink } }, xaxis, yaxis: axis("speed [km/h]", { range: [0, 1.15 * highest] }),
+    showlegend: changed, legend: { orientation: "h", y: 1.12 }, annotations: [mark(top, 12), mark(bottom, -12)] }, cfg);
+  for (const key of ["ax", "ay"])
+    Plotly.react(key, trace(key, "g", 1), { ...base, hovermode: "x unified", hoverlabel: { bgcolor: C.bg, font: { ...font, color: C.ink } }, xaxis, yaxis: axis("[g]") }, cfg);
+  Plotly.react("gg", [{ x: ay, y: ax, mode: "markers", marker: { size: 5, color: v, colorscale: RAMP.map((c, i) => [i / (RAMP.length - 1), c]), colorbar: { thickness: 10, outlinewidth: 0, title: { text: "km/h" } } }, hovertemplate: "lateral %{x:.1f} g<br>longitudinal %{y:.1f} g<br>%{marker.color:.0f} km/h<extra></extra>" }],
+    { ...base, xaxis: axis("lateral [g]"), yaxis: axis("longitudinal [g]", { scaleanchor: "x" }) }, cfg);
+  if (!draw.hover) {      // hovering over any trace shows that point on the map
+    draw.hover = true;
+    for (const id of ["speed", "ax", "ay"]) {
+      $(id).on("plotly_hover", (e) => { if (!frame) { const p = e.points.at(-1); drawCars(lap.t[p.pointIndex]); } });
+      $(id).on("plotly_unhover", () => { if (!frame) drawCars(now || null); });
+    }
+  }
+}
+
+// ----- controls -----
+let py = null, unlocked = false, token = 0;
+function show(id) {
+  const el = $(id), unit = el.dataset.unit ? " " + el.dataset.unit : "";
+  $("sliders").querySelector(`output[for="${id}"]`).textContent = Number(el.value).toFixed(el.dataset.digits ?? 0) + unit;
+}
+function resetSliders() {
+  for (const id of KEYS) {
+    const el = $(id);
+    [el.min, el.max, el.step] = LIMITS[$("car").value][id];
+    el.value = std.setup[id]; show(id);
+  }
+}
+function lock() {
+  for (const id of [...KEYS, "reset"]) $(id).disabled = !unlocked;
+  $("sliders").querySelectorAll(".ctl").forEach((el) => el.classList.toggle("off", !unlocked));
+}
+const setup = () => Object.fromEntries(KEYS.map((id) => [id, Number($(id).value)]));
+
+// circuit, path or car: load the saved lap of the standard car. A tuned setup stays, unless the car changes.
+async function load(keep) {
+  const mine = ++token, tuned = keep && changed;
+  stop(); now = 0;
+  $("main").classList.add("loading");
+  try {
+    const res = await fetch(`data/${$("track").value}_${$("line").value}_${$("car").value}.json`);
+    if (!res.ok) throw new Error("This lap could not be loaded.");
+    const d = await res.json();
+    if (mine !== token) return;
+    std = d;
+    if (tuned) return solve();
+    lap = std; changed = false; resetSliders(); lock(); draw();
+    if (unlocked) status("Move a slider.");
+    $("main").classList.remove("loading");
+  } catch (e) { if (mine === token) status(e.message, true); }
+}
+
+// one lap at a time: if a slider moves while solving, solve once more with the latest values
+let busy = false, again = false;
+async function solve() {
+  if (busy) { again = true; return; }
+  busy = true;
+  do {
+    again = false;
+    const mine = token, t0 = performance.now();
+    const p = { track: $("track").value, line: $("line").value, car: $("car").value, setup: setup() };
+    try {
+      const d = JSON.parse(await py.call("run", JSON.stringify(p)));
+      if (mine !== token) continue;
+      changed = KEYS.some((id) => p.setup[id] !== std.setup[id]);
+      lap = changed ? d : std;
+      draw();
+      $("main").classList.remove("loading");
+      status(`Lap solved in ${((performance.now() - t0) / 1000).toFixed(2)} s.`);
+    } catch (e) { if (mine === token) status("This lap didn't work: " + e.message, true); }
+  } while (again);
+  busy = false;
+}
+$("controls").addEventListener("submit", (e) => e.preventDefault());
+$("track").addEventListener("change", () => load(true));
+$("line").addEventListener("change", () => load(true));
+$("car").addEventListener("change", () => load(false));
+for (const id of KEYS) $(id).addEventListener("input", () => { show(id); solve(); });
+$("reset").addEventListener("click", () => { resetSliders(); solve(); });
+$("live").addEventListener("click", async () => {
+  $("live").disabled = true;
+  try {
+    py ??= startPython({ bundle: "bundle.json", packages: ["numpy"], onStatus: (t) => status(t.replace("NumPy and SciPy", "NumPy")) });
+    await py.ready;
+    unlocked = true; lock();
+    $("live").hidden = true;
+    status("Ready. Move a slider.");
+  } catch (e) { py = null; $("live").disabled = false; status("Python didn't start: " + e.message, true); }
+});
+load(false);
+</script>
+</body>
+</html>
