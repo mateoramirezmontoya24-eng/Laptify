@@ -27,6 +27,22 @@ class FrictionTire(Tire):
         Fy = self.mu_y * Fz
         return (Fx, Fy)
 
+class LoadSensitiveTire(FrictionTire):
+    """Friction coefficients that decrease with load."""
+
+    def __init__(self, mu_x, mu_y, Fz_ref, n = 0.1):
+        super().__init__(mu_x, mu_y)
+        self.Fz_ref = Fz_ref
+        self.n = n
+
+    def peak_force(self, Fz):
+        if Fz <= 0:
+            return (0, 0)
+        scale = (Fz / self.Fz_ref) ** (-self.n)
+        Fx = self.mu_x * scale * Fz
+        Fy = self.mu_y * scale * Fz
+        return (Fx, Fy)
+
 
 class Aero:
     """Constant drag and downforce coefficients. Override for ride-height maps, etc."""
