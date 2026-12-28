@@ -131,7 +131,7 @@ class Bicycle(Vehicle):
         Fz_load_transfer = self.mass * ax * self.cg_height / self.wheelbase
 
         Fz_front = self.mass * G * (self.wheelbase - self.cg_to_front) / self.wheelbase + self.aero_front * Fz_aero - Fz_load_transfer
-        Fz_rear = self.mass * G * self.cg_to_front / self.wheelbase + self.aero_front * Fz_aero + Fz_load_transfer
+        Fz_rear = self.mass * G * self.cg_to_front / self.wheelbase + (1 - self.aero_front) * Fz_aero + Fz_load_transfer
 
         return (Fz_front, Fz_rear)
 
@@ -172,12 +172,12 @@ class Bicycle(Vehicle):
         Fx_peak_rear, Fy_peak_rear = self.tire.peak_force(Fz_rear)
 
         if Fz_front <= 0:
-            usage_front = 0
+            usage_front = np.inf
         else:
             usage_front = np.sqrt((Fx_front / Fx_peak_front)**2 + (Fy_front / Fy_peak_front)**2)
 
         if Fz_rear <= 0:
-            usage_rear = 0
+            usage_rear = np.inf
         else:
             usage_rear = np.sqrt((Fx_rear / Fx_peak_rear)**2 + (Fy_rear / Fy_peak_rear)**2)
 
@@ -208,7 +208,7 @@ class Bicycle(Vehicle):
 
         return v_low
 
-    def accel_limits(self, v, kappa, N = 40):
+    def accel_limits(self, v, kappa, N = 40, K = 1e3):
         # 1. Fz_front, Fz_rear from axle_loads()
         # 2. Fy_front, Fy_rear from lateral_loads()
         # 3. Fx_front, Fx_rear from longitudinal_loads()
@@ -219,7 +219,7 @@ class Bicycle(Vehicle):
 
         ax_coast = - F_res / self.mass
         usage_front, usage_rear = self.tire_usage(v, ax_coast, kappa)
-        if usage_front <= 1 and usage_rear <= 1:
+        if usage_front > 1 or usage_rear > 1:
             return (ax_coast, ax_coast)
 
         ax_min_high = ax_coast
@@ -228,11 +228,15 @@ class Bicycle(Vehicle):
         engine_ax_max = (self.powertrain.max_force(v) - F_res) / self.mass
 
         Fz_front_0, Fz_rear_0 = self.axle_loads(v, 0)
-        front_lift_ax_max = Fz_front_0 * self.wheelbase / (self.cg_height * self.mass)
-        rear_lift_ax_max = Fz_rear_0 * self.wheelbase / (self.cg_height * self.mass)
+        if self.cg_height != 0:
+            front_lift_ax_max = Fz_front_0 * self.wheelbase / (self.cg_height * self.mass)
+            rear_lift_ax_max = - Fz_rear_0 * self.wheelbase / (self.cg_height * self.mass)
+        else:
+            front_lift_ax_max = engine_ax_max
+            rear_lift_ax_max = -engine_ax_max
 
         ax_max_high = min(engine_ax_max, front_lift_ax_max)
-        ax_min_low = - rear_lift_ax_max
+        ax_min_low = rear_lift_ax_max
 
         for _ in range(N):
             ax_max_mid = (ax_max_low + ax_max_high) / 2
